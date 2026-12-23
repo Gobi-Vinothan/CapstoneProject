@@ -16,9 +16,10 @@ interface:
   writing to session state, with an application-level approval gate
   (`fintrust/runtime/adk_runtime.py`)
 
-Both call the *same* shared pipeline (`fintrust/runtime/pipeline.py`), and
-`tests/test_parity.py` asserts byte-identical normalized outputs across
-runtimes for every fixture case.
+Both call the *same* shared pipeline (`fintrust/runtime/pipeline.py`) —
+stages: intake → evidence (txn/device) → **history** (customer) → risk →
+policy → report → human gate — and `tests/test_parity.py` asserts
+byte-identical normalized outputs across runtimes for every fixture case.
 
 ## Architecture
 
@@ -42,7 +43,7 @@ Streamlit UI / portal ──► FastAPI ──► GenAI intake (constrained JSON
 |---|---|
 | `fintrust/main.py` | FastAPI app: cases, investigate, review, audit |
 | `fintrust/store.py` | SQLite case store + hash-chained audit events |
-| `fintrust/genai/` | LLM client abstraction, intake extraction, policy RAG |
+| `fintrust/genai/` | LLM client abstraction, intake extraction, embedding-backed policy RAG, injection sanitizer |
 | `fintrust/evidence/service.py` | Read-only tools over fixture data |
 | `fintrust/runtime/pipeline.py` | Shared specialist stages (intake → evidence → risk → policy → report → human gate) |
 | `fintrust/runtime/` | `langgraph_runtime.py`, `adk_runtime.py` |
@@ -83,9 +84,17 @@ curl localhost:8000/cases/BFS-FRD-1001/audit -H "X-API-Key: dev-analyst-key"
 
 Default provider is a **deterministic** rule-based extractor so everything runs
 and tests offline. Set `FINTRUST_LLM_PROVIDER=openai` + `OPENAI_API_KEY` to use
-a real model for complaint intake (same JSON schema). Policy retrieval uses
-deterministic TF-IDF scoring over versioned synthetic policy docs and
-**abstains** when no passage clears the relevance threshold.
+a real model for complaint intake (same JSON schema). Complaint text is
+sanitized for prompt-injection patterns (`genai/sanitize.py`) and wrapped in
+untrusted-data delimiters in prompts; detections land in `validation_flags`.
+
+Policy retrieval embeds section-level chunks and scores by cosine similarity
+(`genai/policy_rag.py` + `genai/embeddings.py`). Backend selection via
+`FINTRUST_EMBEDDINGS`: `sentence-transformers` (local `all-MiniLM-L6-v2`,
+auto-selected when installed), `openai`, or `hashing` (deterministic offline
+fallback used by the tests). Retrieval **abstains** when no passage clears the
+relevance threshold, and evidence-tool outages degrade to `missing_evidence`
+entries plus `evidence_tool_outage` audit events rather than 500s.
 
 ## Synthetic reference case
 

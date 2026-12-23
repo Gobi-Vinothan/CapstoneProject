@@ -1,29 +1,18 @@
 """Versioned policy retrieval (RAG) over synthetic FinTrust policy docs.
 
-Deterministic TF-IDF-style scoring so results are reproducible and testable
-offline; swap `PolicyIndex.retrieve` internals for embedding search in
-production. Abstains when no passage clears the relevance threshold.
+Chunks are embedded into a vector index at load and scored by cosine
+similarity (see `genai/embeddings.py` for backends). Abstains when no
+passage clears the relevance threshold.
 """
 from __future__ import annotations
 
-import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import POLICIES_DIR
 from ..schemas import PolicyCitation, PolicyOutput
-
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
-_STOPWORDS = {
-    "a", "an", "the", "and", "or", "of", "to", "in", "is", "are", "for", "by",
-    "with", "on", "be", "as", "at", "it", "this", "that", "when", "where",
-    "must", "not", "the",
-}
-
-
-def _tokens(text: str) -> list[str]:
-    return [t for t in _TOKEN_RE.findall(text.lower()) if t not in _STOPWORDS]
+from .embeddings import Embedder, HashingEmbedder, _cosine
 
 
 @dataclass
@@ -33,36 +22,37 @@ class PolicyChunk:
     section: str
     chunk_id: str
     text: str
-    tf: dict[str, float]
+    embedding: list[float]
 
 
 class PolicyIndex:
-    """Parses `policies/*.md` into section-level chunks and scores queries."""
+    """Parses `policies/*.md` into section-level chunks and embeds them."""
 
-    def __init__(self, policies_dir: Path = POLICIES_DIR, min_score: float = 0.12):
-        self.min_score = min_score
+    def __init__(self, policies_dir: Path = POLICIES_DIR,
+                 embedder: Embedder | None = None,
+                 min_score: float | None = None):
+        self.embedder = embedder or HashingEmbedder()
+        self.min_score = (min_score if min_score is not None
+                          else self.embedder.default_min_score)
         self.chunks: list[PolicyChunk] = []
-        self._idf: dict[str, float] = {}
         self._load(policies_dir)
 
     def _load(self, policies_dir: Path) -> None:
+        raw: list[tuple[str, str, str, int, str]] = []
         for path in sorted(policies_dir.glob("*.md")):
-            self.chunks.extend(self._parse_doc(path))
-        n = len(self.chunks)
-        df: dict[str, int] = {}
-        for c in self.chunks:
-            for tok in c.tf:
-                df[tok] = df.get(tok, 0) + 1
-        self._idf = {t: math.log((1 + n) / (1 + d)) + 1.0
-                     for t, d in df.items()}
+            raw.extend(self._parse_doc(path))
+        embeddings = self.embedder.embed([r[4] for r in raw])
+        for (doc_id, version, section, idx, body), vec in zip(raw, embeddings):
+            self.chunks.append(PolicyChunk(
+                doc_id, version, section, f"{doc_id}::s{idx}", body, vec))
 
     @staticmethod
-    def _parse_doc(path: Path) -> list[PolicyChunk]:
+    def _parse_doc(path: Path) -> list[tuple[str, str, str, int, str]]:
         text = path.read_text()
         doc_id = path.stem
         version_m = re.search(r"^Version:\s*(.+)$", text, re.MULTILINE)
         version = version_m.group(1).strip() if version_m else "unknown"
-        chunks: list[PolicyChunk] = []
+        chunks: list[tuple[str, str, str, int, str]] = []
         section = "Preamble"
         buf: list[str] = []
         idx = 0
@@ -71,8 +61,7 @@ class PolicyIndex:
             nonlocal idx
             body = " ".join(buf).strip()
             if body:
-                chunks.append(PolicyIndex._make_chunk(
-                    doc_id, version, section, idx, body))
+                chunks.append((doc_id, version, section, idx, body))
                 idx += 1
 
         for line in text.splitlines():
@@ -87,29 +76,13 @@ class PolicyIndex:
         flush()
         return chunks
 
-    @staticmethod
-    def _make_chunk(doc_id, version, section, idx, body) -> PolicyChunk:
-        toks = _tokens(body)
-        tf: dict[str, float] = {}
-        for t in toks:
-            tf[t] = tf.get(t, 0.0) + 1.0
-        if toks:
-            for t in tf:
-                tf[t] /= len(toks)
-        return PolicyChunk(doc_id, version, section,
-                           f"{doc_id}::s{idx}", body, tf)
-
-    def _score(self, query_tokens: list[str], chunk: PolicyChunk) -> float:
-        if not query_tokens:
-            return 0.0
-        score = sum(chunk.tf.get(t, 0.0) * self._idf.get(t, 0.0)
-                    for t in query_tokens)
-        return score / math.sqrt(len(query_tokens))
-
     def retrieve(self, query: str, k: int = 3) -> PolicyOutput:
-        q_tokens = _tokens(query)
+        if not query.strip():
+            return PolicyOutput(status="abstained", citations=[],
+                                abstain_reason="empty retrieval query")
+        q_vec = self.embedder.embed([query])[0]
         scored = sorted(
-            ((self._score(q_tokens, c), c) for c in self.chunks),
+            ((_cosine(q_vec, c.embedding), c) for c in self.chunks),
             key=lambda sc: -sc[0],
         )
         citations = [
@@ -134,5 +107,7 @@ _index: PolicyIndex | None = None
 def get_index() -> PolicyIndex:
     global _index
     if _index is None:
-        _index = PolicyIndex()
+        from .embeddings import get_embedder  # lazy: backend may need downloads
+
+        _index = PolicyIndex(embedder=get_embedder())
     return _index

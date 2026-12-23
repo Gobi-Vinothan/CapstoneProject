@@ -76,6 +76,7 @@ class ADKRuntime:
             sub_agents=[
                 mk("intake", pipeline.stage_intake),
                 mk("evidence", pipeline.stage_evidence),
+                mk("history", pipeline.stage_history),
                 mk("risk", pipeline.stage_risk),
                 mk("policy", pipeline.stage_policy),
                 mk("report", pipeline.stage_report),

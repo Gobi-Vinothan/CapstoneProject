@@ -19,6 +19,7 @@ from ..schemas import (
     AnalystDecision,
     CaseRecord,
     EvidenceOutput,
+    HistoryOutput,
     IntakeOutput,
     PolicyOutput,
     RecommendationOutput,
@@ -29,7 +30,7 @@ from ..schemas import (
 
 AuditFn = Callable[[str, str, str, dict], None]
 
-STAGES = ["intake", "evidence", "risk", "policy", "report"]
+STAGES = ["intake", "evidence", "history", "risk", "policy", "report"]
 
 
 @dataclass
@@ -45,6 +46,20 @@ def _emit(ctx: PipelineContext, case_id: str, stage: str, artifact: dict) -> Non
     ctx.audit(case_id, f"stage_{stage}_completed", ctx.actor, artifact)
 
 
+def _tool(ctx: PipelineContext, case_id: str, tool: str,
+          missing: list[str], fn):
+    """Call an approved evidence tool. An outage is reported as missing
+    evidence plus an audit event — investigations degrade gracefully
+    instead of crashing."""
+    try:
+        return fn()
+    except Exception as exc:  # noqa: BLE001 — any tool failure is an evidence gap
+        missing.append(f"{tool}_unavailable")
+        ctx.audit(case_id, "evidence_tool_outage", ctx.actor,
+                  {"tool": tool, "error": str(exc)})
+        return None
+
+
 # ---------------- stages ----------------
 
 def stage_intake(case: CaseRecord, ctx: PipelineContext,
@@ -58,7 +73,6 @@ def stage_intake(case: CaseRecord, ctx: PipelineContext,
 def stage_evidence(case: CaseRecord, ctx: PipelineContext,
                    artifacts: dict[str, Any]) -> dict[str, Any]:
     ev = ctx.evidence
-    txn = ev.get_transaction(case.transaction_id)
     missing: list[str] = []
     source_ids: list[str] = []
 
@@ -66,18 +80,22 @@ def stage_evidence(case: CaseRecord, ctx: PipelineContext,
     auth_status = None
     location_mismatch = None
     dup_candidates: list[str] = []
-    confirmed_siblings: list[str] = []
-    verified = False
 
-    if txn is None:
+    txn = _tool(ctx, case.case_id, "transaction_tool", missing,
+                lambda: ev.get_transaction(case.transaction_id))
+    txn_outage = "transaction_tool_unavailable" in missing
+
+    if txn is None and not txn_outage:
         # POL-DEV-077 §3: report every gap rather than fabricate results.
         missing.extend(["transaction_record", "device_record",
                         "authentication_evidence"])
-    else:
+    elif txn is not None:
         source_ids.append(txn["transaction_id"])
-        device = ev.get_device(txn.get("device_id") or "")
+        device = _tool(ctx, case.case_id, "device_tool", missing,
+                       lambda: ev.get_device(txn.get("device_id") or ""))
         if device is None:
-            missing.append("device_record")
+            if "device_tool_unavailable" not in missing:
+                missing.append("device_record")
             device_recognized = None
         else:
             device_recognized = bool(device["recognized"])
@@ -100,12 +118,9 @@ def stage_evidence(case: CaseRecord, ctx: PipelineContext,
         elif not claimed_loc:
             missing.append("customer_reported_location")
 
-        dup_candidates = ev.find_duplicate_candidates(txn)
-        confirmed_siblings = [
-            s for s in dup_candidates
-            if ev.customer_confirmed_transaction(case.customer_id, s)]
-        verified = ev.customer_confirmed_transaction(
-            case.customer_id, case.transaction_id)
+        dup_candidates = _tool(
+            ctx, case.case_id, "duplicate_tool", missing,
+            lambda: ev.find_duplicate_candidates(txn)) or []
 
     out = EvidenceOutput(
         transaction=txn,
@@ -113,8 +128,6 @@ def stage_evidence(case: CaseRecord, ctx: PipelineContext,
         auth_status=auth_status,
         location_mismatch=location_mismatch,
         duplicate_candidates=dup_candidates,
-        confirmed_sibling_ids=confirmed_siblings,
-        verified_confirmation=verified,
         source_ids=source_ids,
         missing_evidence=missing,
     )
@@ -123,10 +136,51 @@ def stage_evidence(case: CaseRecord, ctx: PipelineContext,
     return artifacts
 
 
+def stage_history(case: CaseRecord, ctx: PipelineContext,
+                  artifacts: dict[str, Any]) -> dict[str, Any]:
+    """Customer History agent: prior disputes and verified confirmations."""
+    ev = ctx.evidence
+    missing: list[str] = []
+    ev_out = EvidenceOutput.model_validate(artifacts["evidence"])
+
+    cust = _tool(ctx, case.case_id, "customer_history_tool", missing,
+                 lambda: ev.get_customer(case.customer_id))
+    customer_found = cust is not None
+    if not customer_found and "customer_history_tool_unavailable" not in missing:
+        missing.append("customer_record")
+
+    verified = False
+    confirmed_siblings: list[str] = []
+    if customer_found:
+        confirmations = _tool(
+            ctx, case.case_id, "confirmation_tool", missing,
+            lambda: [
+                ev.customer_confirmed_transaction(
+                    case.customer_id, case.transaction_id),
+                [s for s in ev_out.duplicate_candidates
+                 if ev.customer_confirmed_transaction(case.customer_id, s)],
+            ])
+        if confirmations:
+            verified, confirmed_siblings = confirmations
+
+    out = HistoryOutput(
+        customer_found=customer_found,
+        prior_dispute_count=len((cust or {}).get("prior_disputes", [])),
+        prior_disputes=(cust or {}).get("prior_disputes", []),
+        verified_confirmation=verified,
+        confirmed_sibling_ids=confirmed_siblings,
+        missing_evidence=missing,
+    )
+    artifacts["history"] = out.model_dump()
+    _emit(ctx, case.case_id, "history", artifacts["history"])
+    return artifacts
+
+
 def stage_risk(case: CaseRecord, ctx: PipelineContext,
                artifacts: dict[str, Any]) -> dict[str, Any]:
     intake = IntakeOutput.model_validate(artifacts["intake"])
     ev = EvidenceOutput.model_validate(artifacts["evidence"])
+    hist = HistoryOutput.model_validate(artifacts["history"])
     indicators: list[str] = []
     contradictions: list[str] = []
     score = 0
@@ -163,12 +217,11 @@ def stage_risk(case: CaseRecord, ctx: PipelineContext,
                     "duplicate_candidate_present_under_non_duplicate_allegation")
                 score += 10
 
-    cust = ctx.evidence.get_customer(case.customer_id)
-    if cust and len(cust.get("prior_disputes", [])) >= 3:
+    if hist.prior_dispute_count >= 3:
         score += 15
         indicators.append("elevated_dispute_history")
 
-    if ev.verified_confirmation:
+    if hist.verified_confirmation:
         score -= 40
         contradictions.append("customer_previously_confirmed_transaction")
 
@@ -180,7 +233,7 @@ def stage_risk(case: CaseRecord, ctx: PipelineContext,
     out = RiskOutput(
         indicators=indicators,
         contradictions=contradictions,
-        missing_evidence=list(ev.missing_evidence),
+        missing_evidence=list(ev.missing_evidence) + list(hist.missing_evidence),
         risk_score=max(0, score),
     )
     artifacts["risk"] = out.model_dump()
@@ -205,7 +258,14 @@ def stage_policy(case: CaseRecord, ctx: PipelineContext,
         *risk.indicators[:4],
         "device authentication location mismatch",
     ])
-    out = ctx.policy.retrieve(query)
+    try:
+        out = ctx.policy.retrieve(query)
+    except Exception as exc:  # noqa: BLE001 — retrieval outage -> abstain
+        out = PolicyOutput(
+            status="abstained", citations=[],
+            abstain_reason=f"policy retrieval unavailable: {exc}")
+        ctx.audit(case.case_id, "policy_retrieval_outage", ctx.actor,
+                  {"error": str(exc)})
     artifacts["policy"] = out.model_dump()
     _emit(ctx, case.case_id, "policy", artifacts["policy"])
     return artifacts
@@ -214,6 +274,7 @@ def stage_policy(case: CaseRecord, ctx: PipelineContext,
 def stage_report(case: CaseRecord, ctx: PipelineContext,
                  artifacts: dict[str, Any]) -> dict[str, Any]:
     ev = EvidenceOutput.model_validate(artifacts["evidence"])
+    hist = HistoryOutput.model_validate(artifacts["history"])
     risk = RiskOutput.model_validate(artifacts["risk"])
     policy = PolicyOutput.model_validate(artifacts["policy"])
     intake = IntakeOutput.model_validate(artifacts["intake"])
@@ -240,10 +301,10 @@ def stage_report(case: CaseRecord, ctx: PipelineContext,
             priority = ReviewPriority.medium
             rationale.append(
                 "settled duplicate pattern consistent with POL-DUP-205")
-            if ev.confirmed_sibling_ids:
+            if hist.confirmed_sibling_ids:
                 rationale.append(
                     "verified confirmation on sibling transaction(s): "
-                    + ", ".join(ev.confirmed_sibling_ids))
+                    + ", ".join(hist.confirmed_sibling_ids))
         elif score >= 50:
             route = RecommendedRoute.manual_fraud_review
             priority = ReviewPriority.high
@@ -282,7 +343,7 @@ def stage_report(case: CaseRecord, ctx: PipelineContext,
 def run_investigation(case: CaseRecord, ctx: PipelineContext) -> dict[str, Any]:
     """Run stages 1-5 and return the artifact map (stops at the review gate)."""
     artifacts: dict[str, Any] = {}
-    for stage in (stage_intake, stage_evidence, stage_risk,
+    for stage in (stage_intake, stage_evidence, stage_history, stage_risk,
                   stage_policy, stage_report):
         artifacts = stage(case, ctx, artifacts)
     return artifacts

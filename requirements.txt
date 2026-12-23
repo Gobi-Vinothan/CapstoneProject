@@ -6,3 +6,7 @@ langgraph>=1.0
 google-adk>=1.0
 httpx>=0.27
 pytest>=8.0
+# Optional: real semantic embeddings for policy RAG (falls back to a
+# deterministic hashing embedder when absent). Set FINTRUST_EMBEDDINGS to
+# hashing | sentence-transformers | openai.
+sentence-transformers>=2.7; python_version >= "3.11"

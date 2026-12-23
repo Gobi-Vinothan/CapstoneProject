@@ -102,9 +102,16 @@ class EvidenceOutput(BaseModel):
     auth_status: str | None
     location_mismatch: bool | None
     duplicate_candidates: list[str]
-    confirmed_sibling_ids: list[str]
-    verified_confirmation: bool
     source_ids: list[str]
+    missing_evidence: list[str]
+
+
+class HistoryOutput(BaseModel):
+    customer_found: bool
+    prior_dispute_count: int
+    prior_disputes: list[dict[str, Any]]
+    verified_confirmation: bool
+    confirmed_sibling_ids: list[str]
     missing_evidence: list[str]
 
 
