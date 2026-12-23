@@ -1,0 +1,160 @@
+{
+  "customers": [
+    {
+      "customer_id": "CUST-1024",
+      "name": "Asha R.",
+      "home_location": "Bengaluru",
+      "prior_disputes": [
+        {"dispute_id": "DSP-0007", "transaction_id": "TXN-11223", "outcome": "merchant_error_confirmed", "closed_at": "2025-06-11T09:15:00Z"}
+      ],
+      "verified_confirmations": []
+    },
+    {
+      "customer_id": "CUST-2048",
+      "name": "Rohit M.",
+      "home_location": "Pune",
+      "prior_disputes": [],
+      "verified_confirmations": [
+        {"transaction_id": "TXN-45678", "confirmed_at": "2026-01-04T12:00:00Z", "channel": "ivr_otp"}
+      ]
+    },
+    {
+      "customer_id": "CUST-3072",
+      "name": "Lena D.",
+      "home_location": "Chennai",
+      "prior_disputes": [
+        {"dispute_id": "DSP-0019", "transaction_id": "TXN-77110", "outcome": "customer_error", "closed_at": "2025-11-02T16:40:00Z"},
+        {"dispute_id": "DSP-0026", "transaction_id": "TXN-77120", "outcome": "fraud_confirmed", "closed_at": "2025-11-19T10:05:00Z"},
+        {"dispute_id": "DSP-0033", "transaction_id": "TXN-77440", "outcome": "withdrawn", "closed_at": "2026-01-08T08:30:00Z"}
+      ],
+      "verified_confirmations": []
+    },
+    {
+      "customer_id": "CUST-4096",
+      "name": "Vikram S.",
+      "home_location": "Hyderabad",
+      "prior_disputes": [],
+      "verified_confirmations": []
+    }
+  ],
+  "transactions": [
+    {
+      "transaction_id": "TXN-98765",
+      "customer_id": "CUST-1024",
+      "amount": 45000,
+      "currency": "INR",
+      "channel": "online_card",
+      "merchant_or_beneficiary": "QuickMart Online",
+      "timestamp": "2026-02-14T18:42:00Z",
+      "status": "settled",
+      "associated_location": "Mumbai",
+      "device_id": "DEV-UNREG-9f3a",
+      "auth_evidence": {"status": "unconfirmed", "method": null, "event_ids": []}
+    },
+    {
+      "transaction_id": "TXN-45678",
+      "customer_id": "CUST-2048",
+      "amount": 3250,
+      "currency": "INR",
+      "channel": "upi_transfer",
+      "merchant_or_beneficiary": "Suresh Traders",
+      "timestamp": "2026-01-04T11:30:00Z",
+      "status": "settled",
+      "associated_location": "Pune",
+      "device_id": "DEV-PH-88c1",
+      "auth_evidence": {"status": "confirmed", "method": "device_bind_otp", "event_ids": ["EVT-AUTH-9001"]}
+    },
+    {
+      "transaction_id": "TXN-45679",
+      "customer_id": "CUST-2048",
+      "amount": 3250,
+      "currency": "INR",
+      "channel": "upi_transfer",
+      "merchant_or_beneficiary": "Suresh Traders",
+      "timestamp": "2026-01-04T11:30:41Z",
+      "status": "settled",
+      "associated_location": "Pune",
+      "device_id": "DEV-PH-88c1",
+      "auth_evidence": {"status": "confirmed", "method": "device_bind_otp", "event_ids": ["EVT-AUTH-9002"]}
+    },
+    {
+      "transaction_id": "TXN-55501",
+      "customer_id": "CUST-3072",
+      "amount": 78000,
+      "currency": "INR",
+      "channel": "online_card",
+      "merchant_or_beneficiary": "NovaElectro",
+      "timestamp": "2026-02-20T03:11:00Z",
+      "status": "settled",
+      "associated_location": "Delhi",
+      "device_id": "DEV-UNREG-11be",
+      "auth_evidence": {"status": "unconfirmed", "method": null, "event_ids": []}
+    },
+    {
+      "transaction_id": "TXN-66012",
+      "customer_id": "CUST-4096",
+      "amount": 999,
+      "currency": "INR",
+      "channel": "online_card",
+      "merchant_or_beneficiary": "StreamBox",
+      "timestamp": "2026-02-10T20:05:00Z",
+      "status": "settled",
+      "associated_location": "Hyderabad",
+      "device_id": "DEV-TAB-44d2",
+      "auth_evidence": {"status": "confirmed", "method": "3ds2_frictionless", "event_ids": ["EVT-AUTH-7701"]}
+    }
+  ],
+  "devices": [
+    {"device_id": "DEV-PH-88c1", "customer_id": "CUST-2048", "recognized": true, "first_seen": "2024-08-01T00:00:00Z"},
+    {"device_id": "DEV-TAB-44d2", "customer_id": "CUST-4096", "recognized": true, "first_seen": "2025-03-15T00:00:00Z"},
+    {"device_id": "DEV-UNREG-9f3a", "customer_id": "CUST-1024", "recognized": false, "first_seen": "2026-02-14T18:40:00Z"},
+    {"device_id": "DEV-UNREG-11be", "customer_id": "CUST-3072", "recognized": false, "first_seen": "2026-02-20T03:09:00Z"}
+  ],
+  "cases": [
+    {
+      "case_id": "BFS-FRD-1001",
+      "customer_id": "CUST-1024",
+      "transaction_id": "TXN-98765",
+      "allegation_type": "unauthorized",
+      "complaint_text": "I did not make this ₹45,000 online card payment to QuickMart Online. I was in Bengaluru the whole evening but the bank says the transaction happened in Mumbai. I never used this device before.",
+      "customer_reported_location": "Bengaluru",
+      "submitted_at": "2026-02-15T09:05:00Z"
+    },
+    {
+      "case_id": "BFS-FRD-1002",
+      "customer_id": "CUST-2048",
+      "transaction_id": "TXN-45679",
+      "allegation_type": "duplicate",
+      "complaint_text": "I was charged twice for the same ₹3,250 transfer to Suresh Traders on 4 January. Only one payment was intended.",
+      "customer_reported_location": "Pune",
+      "submitted_at": "2026-01-05T10:20:00Z"
+    },
+    {
+      "case_id": "BFS-FRD-1003",
+      "customer_id": "CUST-3072",
+      "transaction_id": "TXN-55501",
+      "allegation_type": "suspicious",
+      "complaint_text": "A ₹78,000 card payment to NovaElectro appeared overnight and looks suspicious. It was made in Delhi at 3am and I live in Chennai.",
+      "customer_reported_location": "Chennai",
+      "submitted_at": "2026-02-20T08:45:00Z"
+    },
+    {
+      "case_id": "BFS-FRD-1004",
+      "customer_id": "CUST-4096",
+      "transaction_id": "TXN-66012",
+      "allegation_type": "unauthorized",
+      "complaint_text": "I don't recognize a ₹999 StreamBox subscription charge, though I was at home in Hyderabad on my own tablet when it happened.",
+      "customer_reported_location": "Hyderabad",
+      "submitted_at": "2026-02-11T14:10:00Z"
+    },
+    {
+      "case_id": "BFS-FRD-1005",
+      "customer_id": "CUST-4096",
+      "transaction_id": "TXN-MISSING-1",
+      "allegation_type": "unauthorized",
+      "complaint_text": "An unauthorized charge appeared on my statement but the reference does not show up in my transaction list.",
+      "customer_reported_location": "Hyderabad",
+      "submitted_at": "2026-02-12T09:00:00Z"
+    }
+  ]
+}

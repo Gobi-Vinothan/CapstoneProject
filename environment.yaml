@@ -1,0 +1,23 @@
+initialize:
+  - run: |
+      python3 -m venv .venv
+      .venv/bin/pip install --upgrade pip
+      .venv/bin/pip install -r requirements.txt
+
+maintenance:
+  - run: |
+      .venv/bin/pip install -q -r requirements.txt
+
+knowledge:
+  - name: lint
+    contents: |
+      .venv/bin/python -m compileall -q fintrust ui tests
+  - name: test
+    contents: |
+      .venv/bin/python -m pytest
+  - name: startup
+    contents: |
+      # API:
+      .venv/bin/uvicorn fintrust.main:app --reload --port 8000
+      # UI (separate terminal):
+      .venv/bin/streamlit run ui/streamlit_app.py
