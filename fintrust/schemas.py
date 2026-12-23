@@ -102,6 +102,7 @@ class EvidenceOutput(BaseModel):
     auth_status: str | None
     location_mismatch: bool | None
     duplicate_candidates: list[str]
+    confirmed_sibling_ids: list[str]
     verified_confirmation: bool
     source_ids: list[str]
     missing_evidence: list[str]

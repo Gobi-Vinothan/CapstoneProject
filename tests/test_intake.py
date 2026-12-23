@@ -43,3 +43,21 @@ def test_missing_fields_reported_as_unknown_not_guessed():
         _case("Something is wrong with my account."), DeterministicLLM())
     assert "claimed_amount" in out.unknown_fields
     assert "customer_claimed_location" in out.unknown_fields
+
+
+def test_customer_location_wins_over_transaction_city():
+    # Transaction city is mentioned first; the customer's own location must
+    # still be extracted correctly or the location_mismatch signal is lost.
+    out = extract_intake(
+        _case("The transaction happened in Mumbai but I was in Bengaluru "
+              "and I did not make this payment."),
+        DeterministicLLM())
+    assert out.facts["customer_claimed_location"] == "Bengaluru"
+
+
+def test_customer_location_first_position_also_works():
+    out = extract_intake(
+        _case("I was in Bengaluru the whole evening but the charge "
+              "happened in Mumbai. I did not make it."),
+        DeterministicLLM())
+    assert out.facts["customer_claimed_location"] == "Bengaluru"

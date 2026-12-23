@@ -96,3 +96,34 @@ def test_unknown_case_404(client):
     assert client.get("/cases/NOPE", headers=CUSTOMER).status_code == 404
     assert client.post("/cases/NOPE/investigate",
                        headers=ANALYST).status_code == 404
+
+
+def test_customer_cannot_read_other_customers_case(client):
+    # dev-customer-key is bound to CUST-1024; fixtures contain other customers.
+    client.post("/admin/load-fixtures", headers=ANALYST)
+    assert client.get("/cases/BFS-FRD-1002", headers=CUSTOMER).status_code == 403
+    assert client.get("/cases/BFS-FRD-1001", headers=CUSTOMER).status_code == 200
+
+
+def test_customer_cannot_file_for_other_customer(client):
+    body = {**CASE_BODY, "customer_id": "CUST-2048"}
+    assert client.post("/cases", json=body, headers=CUSTOMER).status_code == 403
+
+
+def test_duplicate_case_id_returns_409(client):
+    body = {**CASE_BODY, "case_id": "BFS-FRD-DUP"}
+    assert client.post("/cases", json=body, headers=ANALYST).status_code == 201
+    r = client.post("/cases", json=body, headers=ANALYST)
+    assert r.status_code == 409
+
+
+def test_reject_with_route_override_is_honored(client):
+    case_id = _create(client)
+    client.post(f"/cases/{case_id}/investigate",
+                params={"runtime": "langgraph"}, headers=ANALYST)
+    r = client.post(f"/cases/{case_id}/review", headers=ANALYST, json={
+        "approve": False, "final_route": "STANDARD_DISPUTE_PROCESSING",
+        "rationale": "analyst judgment: low-value, confirmed merchant"})
+    assert r.status_code == 200
+    assert r.json()["review"]["final_route"] == "STANDARD_DISPUTE_PROCESSING"
+    assert r.json()["status"] == "ROUTED"

@@ -7,9 +7,10 @@ from .config import Settings
 
 
 class Principal:
-    def __init__(self, actor: str, role: str):
+    def __init__(self, actor: str, role: str, customer_id: str | None = None):
         self.actor = actor
         self.role = role
+        self.customer_id = customer_id  # bound customer for customer-role keys
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"Principal(actor={self.actor!r}, role={self.role!r})"
@@ -23,7 +24,8 @@ def make_auth_dependency(cfg: Settings):
                 detail="missing or invalid API key",
             )
         info = cfg.api_keys[x_api_key]
-        return Principal(actor=info["actor"], role=info["role"])
+        return Principal(actor=info["actor"], role=info["role"],
+                         customer_id=info.get("customer_id"))
 
     def require_analyst(p: Principal = Depends(get_principal)) -> Principal:
         if p.role != "analyst":

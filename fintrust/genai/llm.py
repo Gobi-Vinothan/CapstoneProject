@@ -43,8 +43,18 @@ _DUPLICATE = ("duplicate", "charged twice", "double charged", "billed twice",
               "same payment twice", "two charges", "twice for the same")
 _SUSPICIOUS = ("suspicious", "strange", "unusual", "looks odd", "appeared overnight",
                "not sure about")
-_LOCATION_RE = re.compile(
-    r"(?:in|at|from|live in|was in)\s+([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)?)")
+# Ordered by confidence: customer-centric phrasings first ("I was in X"),
+# then generic "in X" as a last resort. This matters because complaints often
+# mention the transaction city before the customer's own location.
+_LOCATION_PATTERNS = [
+    re.compile(r"\bI (?:was|am|live|stayed|was staying|was at|was shopping|"
+               r"was travelling|was traveling|was working|was visiting)\s+"
+               r"(?:in|at|from)\s+([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)?)"),
+    re.compile(r"\bcustomer (?:is|was|reports|reported|lives)\s+"
+               r"(?:being )?(?:in|at|from)\s+([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)?)"),
+    re.compile(r"(?:in|at|from|live in|was in)\s+"
+               r"([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)?)"),
+]
 
 
 class DeterministicLLM:
@@ -86,8 +96,11 @@ class DeterministicLLM:
         else:
             unknown.append("claimed_amount")
 
-        if m := _LOCATION_RE.search(text):
-            facts["customer_claimed_location"] = m.group(1).strip()
+        claimed_loc = next(
+            (m.group(1).strip() for p in _LOCATION_PATTERNS
+             if (m := p.search(text))), None)
+        if claimed_loc:
+            facts["customer_claimed_location"] = claimed_loc
         else:
             unknown.append("customer_claimed_location")
 

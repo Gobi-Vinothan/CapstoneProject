@@ -9,6 +9,7 @@ fraud.
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -61,6 +62,15 @@ def create_app(settings: Settings | None = None,
             raise HTTPException(status.HTTP_404_NOT_FOUND,
                                 f"case {case_id} not found")
 
+    @staticmethod
+    def _check_case_access(case: CaseRecord, p: Principal) -> None:
+        # Customer-role keys bound to a customer_id may only touch their own
+        # cases; unbound keys and analysts are unrestricted.
+        if (p.role == "customer" and p.customer_id
+                and case.customer_id != p.customer_id):
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                "case belongs to a different customer")
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -68,14 +78,23 @@ def create_app(settings: Settings | None = None,
     @app.post("/cases", status_code=status.HTTP_201_CREATED)
     def create_case(req: CaseCreateRequest,
                     p: Principal = Depends(get_principal)) -> CaseRecord:
-        case = store.create_case(
-            customer_id=req.customer_id,
-            transaction_id=req.transaction_id,
-            complaint_text=req.complaint_text,
-            allegation_type=req.allegation_type.value if req.allegation_type else None,
-            customer_reported_location=req.customer_reported_location,
-            case_id=req.case_id,
-        )
+        if (p.role == "customer" and p.customer_id
+                and req.customer_id != p.customer_id):
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                "cannot file a case for a different customer")
+        try:
+            case = store.create_case(
+                customer_id=req.customer_id,
+                transaction_id=req.transaction_id,
+                complaint_text=req.complaint_text,
+                allegation_type=req.allegation_type.value
+                    if req.allegation_type else None,
+                customer_reported_location=req.customer_reported_location,
+                case_id=req.case_id,
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                f"case {req.case_id} already exists")
         store.record_audit(case.case_id, "case_created", p.actor,
                            req.model_dump(mode="json"))
         return case
@@ -87,8 +106,10 @@ def create_app(settings: Settings | None = None,
 
     @app.get("/cases/{case_id}")
     def get_case(case_id: str,
-                 _: Principal = Depends(get_principal)) -> CaseRecord:
-        return _case_or_404(case_id)
+                 p: Principal = Depends(get_principal)) -> CaseRecord:
+        case = _case_or_404(case_id)
+        _check_case_access(case, p)
+        return case
 
     @app.post("/cases/{case_id}/investigate")
     def investigate(case_id: str, runtime: RuntimeName = RuntimeName.langgraph,

@@ -14,7 +14,8 @@ DEFAULT_DB_PATH = PACKAGE_DIR.parent / "fintrust.db"
 # API-key -> identity/role. Override via FINTRUST_API_KEYS as
 # "key1:customer:alice,key2:analyst:bob". Keys here are dev-only placeholders.
 DEFAULT_API_KEYS = {
-    "dev-customer-key": {"actor": "portal-user", "role": "customer"},
+    "dev-customer-key": {"actor": "portal-user", "role": "customer",
+                         "customer_id": "CUST-1024"},
     "dev-analyst-key": {"actor": "analyst-singh", "role": "analyst"},
 }
 

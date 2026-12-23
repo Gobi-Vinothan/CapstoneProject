@@ -66,10 +66,13 @@ def stage_evidence(case: CaseRecord, ctx: PipelineContext,
     auth_status = None
     location_mismatch = None
     dup_candidates: list[str] = []
+    confirmed_siblings: list[str] = []
     verified = False
 
     if txn is None:
-        missing.append("transaction_record")
+        # POL-DEV-077 §3: report every gap rather than fabricate results.
+        missing.extend(["transaction_record", "device_record",
+                        "authentication_evidence"])
     else:
         source_ids.append(txn["transaction_id"])
         device = ev.get_device(txn.get("device_id") or "")
@@ -98,6 +101,9 @@ def stage_evidence(case: CaseRecord, ctx: PipelineContext,
             missing.append("customer_reported_location")
 
         dup_candidates = ev.find_duplicate_candidates(txn)
+        confirmed_siblings = [
+            s for s in dup_candidates
+            if ev.customer_confirmed_transaction(case.customer_id, s)]
         verified = ev.customer_confirmed_transaction(
             case.customer_id, case.transaction_id)
 
@@ -107,6 +113,7 @@ def stage_evidence(case: CaseRecord, ctx: PipelineContext,
         auth_status=auth_status,
         location_mismatch=location_mismatch,
         duplicate_candidates=dup_candidates,
+        confirmed_sibling_ids=confirmed_siblings,
         verified_confirmation=verified,
         source_ids=source_ids,
         missing_evidence=missing,
@@ -139,9 +146,15 @@ def stage_risk(case: CaseRecord, ctx: PipelineContext,
         elif ev.auth_status in (None, "absent"):
             score += 10
             indicators.append("authentication_absent")
-        if ev.transaction["amount"] >= MANUAL_REVIEW_AMOUNT_THRESHOLD:
+        if ev.transaction.get("amount", 0) >= MANUAL_REVIEW_AMOUNT_THRESHOLD:
             score += 10
             indicators.append("amount_above_manual_review_threshold")
+        claimed = intake.facts.get("claimed_amount")
+        if claimed is not None and claimed != ev.transaction.get("amount"):
+            score += 10
+            indicators.append("claimed_amount_mismatch")
+            contradictions.append(
+                "claimed_amount_differs_from_transaction_record")
         if ev.duplicate_candidates:
             if intake.allegation_category == "duplicate":
                 indicators.append("duplicate_pattern_consistent")
@@ -214,10 +227,23 @@ def stage_report(case: CaseRecord, ctx: PipelineContext,
         rationale.append("transaction record missing; evidence pack incomplete")
     else:
         score = risk.risk_score
-        if ev.verified_confirmation and intake.allegation_category == "duplicate":
+        # POL-DUP-205: a verified duplicate pattern takes the standard route,
+        # unless device/location anomalies reclassify it under POL-CARD-401.
+        dup_consistent = (
+            intake.allegation_category == "duplicate"
+            and bool(ev.duplicate_candidates)
+            and not ev.location_mismatch
+            and ev.device_recognized is not False
+        )
+        if dup_consistent:
             route = RecommendedRoute.standard_dispute
             priority = ReviewPriority.medium
-            rationale.append("verified duplicate pattern under POL-DUP-205")
+            rationale.append(
+                "settled duplicate pattern consistent with POL-DUP-205")
+            if ev.confirmed_sibling_ids:
+                rationale.append(
+                    "verified confirmation on sibling transaction(s): "
+                    + ", ".join(ev.confirmed_sibling_ids))
         elif score >= 50:
             route = RecommendedRoute.manual_fraud_review
             priority = ReviewPriority.high
@@ -271,10 +297,14 @@ def apply_analyst_decision(case: CaseRecord, ctx: PipelineContext,
     if decision.approve:
         final_route = (decision.final_route or rec.recommended_route).value
         status = "ROUTED"
+    elif decision.final_route is not None:
+        # Analyst rejected the recommendation but supplied an explicit route —
+        # honor their choice rather than substituting our own.
+        final_route = decision.final_route.value
+        status = "ROUTED"
     else:
-        final_route = RecommendedRoute.insufficient_evidence.value \
-            if decision.final_route else "REJECTED_BY_ANALYST"
-        status = "ROUTED" if decision.final_route else "CLOSED"
+        final_route = "REJECTED_BY_ANALYST"
+        status = "CLOSED"
     result = {
         "approved": decision.approve,
         "final_route": final_route,
